@@ -12,7 +12,6 @@ Turf is a serverless project that integrates with Strava to track athlete activi
 4. [Setup & Local Development](#setup--local-development)  
 5. [API Endpoints](#api-endpoints)  
 6. [Lambda Functions](#lambda-functions)  
-7. [Deploying to GitHub](#deploying-to-github)  
 
 ---
 
