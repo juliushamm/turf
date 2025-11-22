@@ -1,0 +1,26 @@
+{
+    "Comment": "Aggregate leaderboard per city",
+    "StartAt": "ListCities",
+    "States": {
+        "ListCities": {
+            "Type": "Task",
+            "Resource": "arn:aws:lambda:local:000000000000:function:list_cities",
+            "Next": "MapAggregate"
+        },
+        "MapAggregate": {
+            "Type": "Map",
+            "ItemsPath": "$.cities",
+            "Iterator": {
+                "StartAt": "AggregateLeaderboard",
+                "States": {
+                    "AggregateLeaderboard": {
+                        "Type": "Task",
+                        "Resource": "arn:aws:lambda:REGION:ACCOUNT_ID:function:aggregate_leaderboard",
+                        "End": true
+                    }
+                }
+            },
+            "End": true
+        }
+    }
+}

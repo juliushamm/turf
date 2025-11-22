@@ -7,9 +7,19 @@ Globals:
     Timeout: 30
     Runtime: python3.12
 
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - prod
+
 Resources:
 
-  # DynamoDB: TurfUsers
+  # --------------------
+  # DynamoDB Tables
+  # --------------------
   TurfUsersTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -22,7 +32,6 @@ Resources:
         - AttributeName: user_id
           KeyType: HASH
 
-  # DynamoDB: TurfActivities
   TurfActivitiesTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -39,7 +48,6 @@ Resources:
         - AttributeName: activity_id
           KeyType: RANGE
 
-  # DynamoDB: city_leaderboard (PK city_id, SK user_id)
   CityLeaderboardTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -56,6 +64,33 @@ Resources:
         - AttributeName: user_id
           KeyType: RANGE
 
+  CityLeaderboardSummaryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: CityLeaderboardSummary
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: city_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: city_id
+          KeyType: HASH
+
+  CitiesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: Cities
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: city_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: city_id
+          KeyType: HASH
+
+  # --------------------
+  # API Gateway
+  # --------------------
   TurfApi:
     Type: AWS::Serverless::Api
     Properties:
@@ -66,7 +101,9 @@ Resources:
         AllowHeaders: "'*'"
         AllowOrigin: "'*'"
 
-  # Auth & Callback Lambda
+  # --------------------
+  # Auth Lambda
+  # --------------------
   TurfLambda:
     Type: AWS::Serverless::Function
     Properties:
@@ -76,7 +113,8 @@ Resources:
         Variables:
           STRAVA_CLIENT_ID: "181969"
           STRAVA_CLIENT_SECRET: "0037978fce6b25b082a42f1ec5e10d1b8f234195"
-          STRAVA_REDIRECT_URI: "http://localhost:3000/callback"
+          STRAVA_REDIRECT_URI: "http://localhost:3000/auth/callback"
+          FRONTEND_URL: "http://localhost:5173"
           DDB_USERS_TABLE: "TurfUsers"
           DDB_ACTIVITIES_TABLE: "TurfActivities"
           DDB_LEADERBOARD_TABLE: "city_leaderboard"
@@ -96,20 +134,34 @@ Resources:
             Path: /auth
             Method: GET
             RestApiId: !Ref TurfApi
+        AuthOptions:
+          Type: Api
+          Properties:
+            Path: /auth
+            Method: OPTIONS
+            RestApiId: !Ref TurfApi
         CallbackGET:
           Type: Api
           Properties:
-            Path: /callback
+            Path: /auth/callback
             Method: GET
             RestApiId: !Ref TurfApi
         CallbackPOST:
           Type: Api
           Properties:
-            Path: /callback
+            Path: /auth/callback
             Method: POST
             RestApiId: !Ref TurfApi
+        CallbackOptions:
+          Type: Api
+          Properties:
+            Path: /auth/callback
+            Method: OPTIONS
+            RestApiId: !Ref TurfApi
 
+  # --------------------
   # Pull Activities Lambda
+  # --------------------
   PullActivitiesLambda:
     Type: AWS::Serverless::Function
     Properties:
@@ -122,6 +174,7 @@ Resources:
           DDB_USERS_TABLE: "TurfUsers"
           DDB_ACTIVITIES_TABLE: "TurfActivities"
           DDB_LEADERBOARD_TABLE: "city_leaderboard"
+          DDB_CITIES_TABLE: "Cities"
           DYNAMO_ENDPOINT: "http://host.docker.internal:4566"
       Policies:
         - AWSLambdaBasicExecutionRole
@@ -131,6 +184,8 @@ Resources:
             TableName: TurfActivities
         - DynamoDBCrudPolicy:
             TableName: city_leaderboard
+        - DynamoDBReadPolicy:
+            TableName: Cities
       Events:
         UpdateRoute:
           Type: Api
@@ -139,7 +194,9 @@ Resources:
             Method: GET
             RestApiId: !Ref TurfApi
 
-  # Leaderboard read
+  # --------------------
+  # Leaderboard Lambda
+  # --------------------
   LeaderboardLambda:
     Type: AWS::Serverless::Function
     Properties:
@@ -147,19 +204,12 @@ Resources:
       Handler: leaderboard.lambda_handler
       Environment:
         Variables:
-          DDB_CITY_TABLE: "city_leaderboard"
-          DDB_USERS_TABLE: "TurfUsers"
-          DDB_ACTIVITIES_TABLE: "TurfActivities"
-          DDB_LEADERBOARD_TABLE: "city_leaderboard"
+          DDB_SUMMARY_TABLE: "CityLeaderboardSummary"
           DYNAMO_ENDPOINT: "http://host.docker.internal:4566"
       Policies:
         - AWSLambdaBasicExecutionRole
         - DynamoDBReadPolicy:
-            TableName: city_leaderboard
-        - DynamoDBReadPolicy:
-            TableName: TurfUsers
-        - DynamoDBReadPolicy:
-            TableName: TurfActivities
+            TableName: CityLeaderboardSummary
       Events:
         LeaderboardRoute:
           Type: Api
@@ -168,7 +218,81 @@ Resources:
             Method: GET
             RestApiId: !Ref TurfApi
 
+  # --------------------
+  # Step Function Lambdas
+  # --------------------
+  ListCitiesLambda:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/step_lambdas/
+      Handler: list_cities.lambda_handler
+      Runtime: python3.12
+      Environment:
+        Variables:
+          DDB_CITIES_TABLE: "Cities"
+          DYNAMO_ENDPOINT: "http://host.docker.internal:4566"
+      Policies:
+        - AWSLambdaBasicExecutionRole
+        - DynamoDBReadPolicy:
+            TableName: Cities
+
+  AggregateLeaderboardLambda:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/step_lambdas/
+      Handler: aggregate_leaderboard.lambda_handler
+      Runtime: python3.12
+      Environment:
+        Variables:
+          DDB_CITY_TABLE: "city_leaderboard"
+          DDB_SUMMARY_TABLE: "CityLeaderboardSummary"
+          DYNAMO_ENDPOINT: "http://host.docker.internal:4566"
+      Policies:
+        - AWSLambdaBasicExecutionRole
+        - DynamoDBCrudPolicy:
+            TableName: CityLeaderboardSummary
+        - DynamoDBReadPolicy:
+            TableName: city_leaderboard
+
+  # --------------------
+  # Step Function
+  # --------------------
+  AggregateLeaderboardStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      RoleArn: arn:aws:iam::123456789012:role/DummyStepFunctionRole
+      DefinitionString: !Sub |
+        {
+          "Comment": "Aggregate leaderboard per city",
+          "StartAt": "ListCities",
+          "States": {
+            "ListCities": {
+              "Type": "Task",
+              "Resource": "${ListCitiesLambda.Arn}",
+              "Next": "ProcessCities"
+            },
+            "ProcessCities": {
+              "Type": "Map",
+              "ItemsPath": "$.body.cities",
+              "Iterator": {
+                "StartAt": "AggregateLeaderboard",
+                "States": {
+                  "AggregateLeaderboard": {
+                    "Type": "Task",
+                    "Resource": "${AggregateLeaderboardLambda.Arn}",
+                    "End": true
+                  }
+                }
+              },
+              "End": true
+            }
+          }
+        }
+
 Outputs:
   ApiUrl:
+    Description: "API Gateway URL"
+    Value: !Sub "https://${TurfApi}.execute-api.${AWS::Region}.amazonaws.com/dev/"
+  LocalApiUrl:
     Description: "Local API URL (when running sam local start-api)"
-    Value: !Sub "http://localhost:3000/"
+    Value: "http://localhost:3000/"

@@ -44,7 +44,17 @@ TABLE_DEFS = [
         "KeySchema": [{"AttributeName": "city_id", "KeyType": "HASH"}],
         "AttributeDefinitions": [{"AttributeName": "city_id", "AttributeType": "S"}],
         "BillingMode": "PAY_PER_REQUEST"
+    },
+
+    {
+        "TableName": "CityLeaderboardSummary",
+        "KeySchema": [{"AttributeName": "city_id", "KeyType": "HASH"}],
+        "AttributeDefinitions": [{"AttributeName": "city_id", "AttributeType": "S"}],
+        "BillingMode": "PAY_PER_REQUEST"
     }
+
+
+    
 ]
 
 def create_table(defn):
